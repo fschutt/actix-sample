@@ -1,0 +1,179 @@
+# k8s-deployment.yml
+
+# 1. Configuration for our application
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vms-config
+data:
+  # Use Kubernetes service DNS names for communication inside the cluster
+  REDIS_URL: "redis://redis-service:6379"
+  KAFKA_BROKERS: "kafka-service:9092"
+  RUST_LOG: "info"
+---
+# 2. Redis Deployment (1 Pod)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis-deployment
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: redis
+  template:
+    metadata:
+      labels:
+        app: redis
+    spec:
+      containers:
+      - name: redis
+        image: redis:7-alpine
+        ports:
+        - containerPort: 6379
+---
+# 3. Redis Service (for internal communication)
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-service
+spec:
+  selector:
+    app: redis
+  ports:
+  - protocol: TCP
+    port: 6379
+    targetPort: 6379
+---
+# 4. Zookeeper StatefulSet (required by Kafka)
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: zookeeper
+spec:
+  serviceName: "zookeeper-service"
+  replicas: 1
+  selector:
+    matchLabels:
+      app: zookeeper
+  template:
+    metadata:
+      labels:
+        app: zookeeper
+    spec:
+      containers:
+      - name: zookeeper
+        image: confluentinc/cp-zookeeper:7.3.0
+        ports:
+        - containerPort: 2181
+        env:
+        - name: ZOOKEEPER_CLIENT_PORT
+          value: "2181"
+        - name: ZOOKEEPER_TICK_TIME
+          value: "2000"
+        - name: ZOOKEEPER_SERVER_ID
+          value: "1"
+        - name: ZOOKEEPER_SERVERS
+          value: "zookeeper-0.zookeeper-service:2888:3888"
+---
+# 5. Zookeeper Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: zookeeper-service
+spec:
+  selector:
+    app: zookeeper
+  ports:
+  - port: 2181
+    name: client
+---
+# 6. Kafka StatefulSet
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kafka
+spec:
+  serviceName: "kafka-service"
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kafka
+  template:
+    metadata:
+      labels:
+        app: kafka
+    spec:
+      containers:
+      - name: kafka
+        image: confluentinc/cp-kafka:7.3.0
+        ports:
+        - containerPort: 9092
+        env:
+        - name: KAFKA_BROKER_ID
+          value: "1"
+        - name: KAFKA_ZOOKEEPER_CONNECT
+          value: "zookeeper-service:2181"
+        - name: KAFKA_ADVERTISED_LISTENERS
+          # This is the crucial part for in-cluster communication
+          value: "PLAINTEXT://kafka-0.kafka-service:9092"
+        - name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR
+          value: "1"
+---
+# 7. Kafka Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka-service
+spec:
+  selector:
+    app: kafka
+  ports:
+  - port: 9092
+    name: client
+---
+# 8. Our Actix Web App Deployment (3 Pods)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vms-deployment
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: vms
+  template:
+    metadata:
+      labels:
+        app: vms
+    spec:
+      initContainers:
+      - name: wait-for-redis
+        image: busybox:1.28
+        command: ['sh', '-c', 'until nc -z redis-service 6379; do echo "waiting for redis..."; sleep 2; done;']
+      - name: wait-for-kafka
+        image: busybox:1.28
+        command: ['sh', '-c', 'until nc -z kafka-service 9092; do echo "waiting for kafka..."; sleep 2; done;']
+      containers:
+      - name: vms-server
+        image: vms-app:latest # The image we will build locally
+        imagePullPolicy: Never # IMPORTANT: Tells K8s to use the local image
+        ports:
+        - containerPort: 8080
+        envFrom:
+        - configMapRef:
+            name: vms-config # Inject our ConfigMap as environment variables
+---
+# 9. Actix Web App Service (to expose it outside the cluster)
+apiVersion: v1
+kind: Service
+metadata:
+  name: vms-service
+spec:
+  type: LoadBalancer # Exposes the service using minikube's load balancer
+  selector:
+    app: vms
+  ports:
+  - protocol: TCP
+    port: 8080 # Port to expose on the load balancer
+    targetPort: 8080 # Port the container is listening on

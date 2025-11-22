@@ -1,0 +1,22 @@
+--- Starting Performance Benchmark ---
+Target:      http://127.0.0.1:8080
+Duration:    30s
+Threads:     8
+Connections: 200
+--------------------------------------
+
+Running 30s test @ http://127.0.0.1:8080
+  8 threads and 200 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency     5.33ms   14.13ms 249.82ms   96.44%
+    Req/Sec    10.73k     6.15k   60.89k    79.27%
+  Latency Distribution
+     50%    1.45ms
+     75%    6.16ms
+     90%   10.49ms
+     99%   72.70ms
+  2564903 requests in 30.10s, 191.73MB read
+Requests/sec:  85220.21
+Transfer/sec:      6.37MB
+
+--- Benchmark Complete ---
